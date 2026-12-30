@@ -57,6 +57,12 @@ def mark_read(user: dict = Depends(auth.current_user)):
         if not item["read"]:
             notifications.update(item["id"], {"read": True})
 
+@api.get("/notifications/unread-count", tags=["account"])
+def unread_count(user: dict = Depends(auth.current_user)):
+    items = notifications.find("user_id", user["id"])
+    unread = [n for n in items if not n["read"]]
+    return {"count": len(unread)}
+
 
 for module in (routes_owner, routes_garage, routes_admin):
     api.include_router(module.router)

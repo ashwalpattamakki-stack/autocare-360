@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+node_modules/
+.next/
+frontend/out/
+next-env.d.ts
+.env
+deploy/app.zip
+deploy/build/

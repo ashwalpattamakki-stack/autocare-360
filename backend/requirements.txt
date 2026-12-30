@@ -1,0 +1,10 @@
+# Run from inside the backend folder so the library path resolves.
+-e ../autocare-utils
+-r requirements-aws.txt
+uvicorn[standard]>=0.30
+boto3>=1.35
+
+# Local mock mode and tests
+moto[dynamodb,s3,ses,sqs]>=5.0
+pytest>=8
+httpx>=0.27

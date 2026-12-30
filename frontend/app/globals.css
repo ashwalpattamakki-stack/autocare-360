@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+/* Colours from the road: sign blue, warning yellow, stop red, asphalt. */
+@theme {
+  --color-ink: #1c2430;
+  --color-quiet: #56606e;
+  --color-line: #d5dbe2;
+  --color-mist: #eef1f4;
+  --color-sign: #0b4ea2;
+  --color-sign-dark: #083a79;
+  --color-warn: #ffc52e;
+  --color-stop: #b3261e;
+  --color-go: #1d6b3a;
+  --font-sans: "Overpass Variable", system-ui, sans-serif;
+}
+
+@layer base {
+  body { @apply bg-white text-ink; }
+  h1 { @apply text-3xl font-extrabold tracking-tight; }
+  h2 { @apply text-xl font-bold; }
+  h3 { @apply font-bold; }
+  :focus-visible { @apply outline-3 outline-offset-2 outline-sign; }
+  button:not(:disabled) { cursor: pointer; }
+}
+
+@layer components {
+  .btn { @apply inline-flex min-h-10 items-center rounded bg-sign px-4 pt-1 font-semibold text-white hover:bg-sign-dark disabled:opacity-50; }
+  .btn-plain { @apply inline-flex min-h-10 items-center rounded border border-line bg-white px-3 pt-1 font-semibold text-ink hover:border-ink disabled:opacity-50; }
+  .btn-link { @apply inline-flex min-h-10 items-center font-semibold text-sign underline underline-offset-4 hover:text-sign-dark; }
+  .field { @apply min-h-11 w-full rounded border border-quiet bg-white px-3 pt-1; }
+}

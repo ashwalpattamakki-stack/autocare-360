@@ -1,0 +1,356 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: AutoCare 360. API Gateway and Lambda, with DynamoDB, S3, SQS, SES, Textract and EventBridge.
+
+Parameters:
+  CodeBucket: {Type: String}
+  CodeKey: {Type: String}
+  SenderEmail:
+    Type: String
+    Description: Address that sends the app's emails. SES emails it a link to confirm.
+  JwtSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+
+Resources:
+  # --- Storage ---------------------------------------------------------------
+  Files:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub autocare-files-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-users
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+  VehiclesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-vehicles
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: owner_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: owner_id-index
+          KeySchema: [{AttributeName: owner_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  ServicesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-services
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: vehicle_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: vehicle_id-index
+          KeySchema: [{AttributeName: vehicle_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  MileageTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-mileage
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: vehicle_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: vehicle_id-index
+          KeySchema: [{AttributeName: vehicle_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  FuelTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-fuel
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: vehicle_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: vehicle_id-index
+          KeySchema: [{AttributeName: vehicle_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  ExpensesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-expenses
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: vehicle_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: vehicle_id-index
+          KeySchema: [{AttributeName: vehicle_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  DocumentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-documents
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: vehicle_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: vehicle_id-index
+          KeySchema: [{AttributeName: vehicle_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  GaragesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-garages
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+  BookingsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-bookings
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: owner_id, AttributeType: S}
+        - {AttributeName: garage_id, AttributeType: S}
+        - {AttributeName: vehicle_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: owner_id-index
+          KeySchema: [{AttributeName: owner_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+        - IndexName: garage_id-index
+          KeySchema: [{AttributeName: garage_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+        - IndexName: vehicle_id-index
+          KeySchema: [{AttributeName: vehicle_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-jobs
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: garage_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: garage_id-index
+          KeySchema: [{AttributeName: garage_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  ReviewsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-reviews
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: garage_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: garage_id-index
+          KeySchema: [{AttributeName: garage_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+  RecallsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-recalls
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+  NotificationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: autocare-notifications
+      BillingMode: PAY_PER_REQUEST
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      AttributeDefinitions:
+        - {AttributeName: id, AttributeType: S}
+        - {AttributeName: user_id, AttributeType: S}
+      GlobalSecondaryIndexes:
+        - IndexName: user_id-index
+          KeySchema: [{AttributeName: user_id, KeyType: HASH}]
+          Projection: {ProjectionType: ALL}
+
+  # --- Queue for scanned receipts ----------------------------------------------
+  ReceiptQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 180   # six times the worker's timeout, as AWS recommends
+      RedrivePolicy: {deadLetterTargetArn: !GetAtt FailedReceipts.Arn, maxReceiveCount: 3}
+  FailedReceipts:
+    Type: AWS::SQS::Queue
+    Properties: {MessageRetentionPeriod: 1209600}
+
+  # --- Email ---------------------------------------------------------------------
+  Sender:
+    Type: AWS::SES::EmailIdentity
+    Properties: {EmailIdentity: !Ref SenderEmail}
+
+  # --- Permissions: only what the code uses ----------------------------------------
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: autocare
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan]
+                Resource: !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/autocare-*
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub ${Files.Arn}/*
+              - Effect: Allow
+                Action: [sqs:GetQueueUrl, sqs:SendMessage, sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+                Resource: !GetAtt ReceiptQueue.Arn
+              - Effect: Allow
+                Action: ses:SendEmail
+                Resource: !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*
+              - Effect: Allow
+                Action: textract:AnalyzeExpense
+                Resource: "*"   # Textract has no resource-level permissions here
+
+  # --- Functions ---------------------------------------------------------------------
+  Web:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: The API and the website
+      Runtime: python3.13
+      Handler: app.lambda_web.handler
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Role: !GetAtt Role.Arn
+      MemorySize: 1024
+      Timeout: 29
+      Environment:
+        Variables:
+          APP_MODE: aws
+          SITE_DIR: /var/task/site
+          TABLE_PREFIX: autocare-
+          S3_BUCKET: !Ref Files
+          SQS_QUEUE: !GetAtt ReceiptQueue.QueueName
+          SES_SENDER: !Ref SenderEmail
+          JWT_SECRET: !Ref JwtSecret
+  WebLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${Web}", RetentionInDays: 14}
+
+  Receipts:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Reads receipts with Textract
+      Runtime: python3.13
+      Handler: app.jobs.receipts_handler
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Role: !GetAtt Role.Arn
+      MemorySize: 1024
+      Timeout: 30
+      Environment:
+        Variables:
+          APP_MODE: aws
+          SITE_DIR: /var/task/site
+          TABLE_PREFIX: autocare-
+          S3_BUCKET: !Ref Files
+          SQS_QUEUE: !GetAtt ReceiptQueue.QueueName
+          SES_SENDER: !Ref SenderEmail
+          JWT_SECRET: !Ref JwtSecret
+  ReceiptsLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${Receipts}", RetentionInDays: 14}
+
+  Reminders:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Sends daily reminders
+      Runtime: python3.13
+      Handler: app.jobs.reminders_handler
+      Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
+      Role: !GetAtt Role.Arn
+      MemorySize: 1024
+      Timeout: 120
+      Environment:
+        Variables:
+          APP_MODE: aws
+          SITE_DIR: /var/task/site
+          TABLE_PREFIX: autocare-
+          S3_BUCKET: !Ref Files
+          SQS_QUEUE: !GetAtt ReceiptQueue.QueueName
+          SES_SENDER: !Ref SenderEmail
+          JWT_SECRET: !Ref JwtSecret
+  RemindersLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${Reminders}", RetentionInDays: 14}
+
+  ReceiptsTrigger:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties: {EventSourceArn: !GetAtt ReceiptQueue.Arn, FunctionName: !Ref Receipts, BatchSize: 1}
+
+  DailyRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Sends reminders every morning at 07:00 UTC
+      ScheduleExpression: cron(0 7 * * ? *)
+      Targets: [{Id: reminders, Arn: !GetAtt Reminders.Arn}]
+  DailyPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Reminders
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt DailyRule.Arn
+
+  # --- Public address (HTTPS) -----------------------------------------------------------
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: {Name: autocare-360, ProtocolType: HTTP}
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Web.Arn
+      PayloadFormatVersion: "2.0"
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: {ApiId: !Ref HttpApi, RouteKey: $default, Target: !Sub "integrations/${Integration}"}
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: {ThrottlingRateLimit: 20, ThrottlingBurstLimit: 60}   # caps cost
+  ApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Web
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+
+Outputs:
+  Url:
+    Description: The live app
+    Value: !GetAtt HttpApi.ApiEndpoint

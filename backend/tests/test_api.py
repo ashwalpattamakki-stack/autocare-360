@@ -1,13 +1,16 @@
 """End-to-end API tests against simulated AWS."""
 
+import json
 from datetime import date, timedelta
 from uuid import uuid4
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
-from app import demo, jobs
+from app import aws, config, demo, jobs, mail
 from app.main import app
+from app.notify import notify
 
 PDF = b"%PDF-1.4 test"
 TODAY = date.today()
@@ -139,20 +142,46 @@ def test_files_and_receipts(owner):
     assert owner("GET", path) == PDF
 
     owner("POST", base + "/receipts", 415, files={"file": ("a.png", b"no")})
-    owner("POST", base + "/receipts", 202, files={"file": ("a.pdf", PDF)})
+    owner("POST", base + "/receipts", 201, files={"file": ("a.pdf", PDF)})
     [expense] = owner("GET", base + "/expenses")
-    assert expense["status"] == "check" and expense["amount"] == 89.5
+    assert expense["status"] == "draft"
+    assert owner("GET", f"{base}/expenses/{expense['id']}/file") == PDF
+    body = {"on": day(0), "category": "Repairs", "amount": 72.5}
+    assert owner("PUT", f"{base}/expenses/{expense['id']}", json=body)["status"] == "done"
+    assert owner("GET", "/dashboard")["total"] == 72.5
 
 
-@pytest.mark.parametrize("total,expected", [
-    ("€89.50", "89.50"), ("1,234.50", "1234.50"), ("1.234,50 EUR", "1234.50"), ("12,30", "12.30"),
-])
-def test_reading_textract_results(total, expected):
-    fields = [("TOTAL", total), ("INVOICE_RECEIPT_DATE", "03/02/2026"), ("VENDOR_NAME", "Joe\nMotors")]
-    response = {"ExpenseDocuments": [{"SummaryFields": [
-        {"Type": {"Text": t}, "ValueDetection": {"Text": v}} for t, v in fields]}]}
-    found = jobs.parse_receipt(response)
-    assert (str(found["amount"]), found["on"], found["notes"]) == (expected, "2026-02-03", "Joe Motors")
+def test_garage_signup_alerts_admins(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(aws.sns, "publish", lambda **message: sent.append(message))
+    signup(client)
+    assert sent == []
+    signup(client, "garage", "Alert Garage")
+    [message] = sent
+    assert message["TopicArn"] == config.SNS_TOPIC and "Alert Garage" in message["Message"]
+
+
+def test_emails_go_through_the_queue(owner):
+    before = aws.ses.get_send_quota()["SentLast24Hours"]
+    notify(owner.id, "Hello", "Test")
+    assert aws.ses.get_send_quota()["SentLast24Hours"] == before + 1
+    left = aws.sqs.get_queue_attributes(
+        QueueUrl=aws.queue_url(), AttributeNames=["ApproximateNumberOfMessages"])
+    assert left["Attributes"]["ApproximateNumberOfMessages"] == "0"
+
+
+@pytest.mark.parametrize("code,retried", [("MessageRejected", False), ("Throttling", True)])
+def test_only_temporary_email_errors_are_retried(monkeypatch, code, retried):
+    def fail(**_):
+        raise ClientError({"Error": {"Code": code, "Message": ""}}, "SendEmail")
+
+    monkeypatch.setattr(aws.ses, "send_email", fail)
+    event = {"Records": [{"body": json.dumps({"to": "a@example.com", "subject": "s", "body": "b"})}]}
+    if retried:
+        with pytest.raises(ClientError):
+            mail.emails_handler(event)
+    else:
+        mail.emails_handler(event)
 
 
 def test_booking_to_review(client, owner):

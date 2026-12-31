@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, aws, config, routes_admin, routes_garage, routes_owner, schemas
+from . import auth, aws, config, mail, routes_admin, routes_garage, routes_owner, schemas
 from .repository import notifications
 
 
@@ -37,7 +37,10 @@ def health():
 
 @api.post("/auth/signup", status_code=201, tags=["account"])
 def signup(body: schemas.Signup):
-    return auth.session(auth.create_user(body.name, body.email, body.password, body.role))
+    user = auth.create_user(body.name, body.email, body.password, body.role)
+    if user["role"] == "garage":
+        mail.alert_admins("Garage waiting for approval", f"{user['name']} has signed up to AutoCare 360.")
+    return auth.session(user)
 
 
 @api.post("/auth/login", tags=["account"])
@@ -56,6 +59,7 @@ def mark_read(user: dict = Depends(auth.current_user)):
     for item in notifications.find("user_id", user["id"]):
         if not item["read"]:
             notifications.update(item["id"], {"read": True})
+
 
 @api.get("/notifications/unread-count", tags=["account"])
 def unread_count(user: dict = Depends(auth.current_user)):

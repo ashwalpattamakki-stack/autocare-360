@@ -3,9 +3,9 @@
 from datetime import date
 
 from autocare_utils import CostAnalyzer
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 
-from . import config, files, insights, jobs, pdfs, schemas
+from . import files, insights, pdfs, schemas
 from .auth import require
 from .repository import bookings, recalls, records, vehicles
 
@@ -87,25 +87,19 @@ def history_report(vehicle: dict = Depends(own_vehicle)):
 
 # --- Files (declared before the general record routes) -----------------------
 
-@router.post("/vehicles/{vehicle_id}/receipts", status_code=202)
-def upload_receipt(
-    file: UploadFile, background: BackgroundTasks, vehicle: dict = Depends(own_vehicle)
-):
-    """Store the receipt, then let the queue worker fill in the details."""
+@router.post("/vehicles/{vehicle_id}/receipts", status_code=201)
+def upload_receipt(file: UploadFile, vehicle: dict = Depends(own_vehicle)):
+    """Store the receipt with a draft expense. The owner then adds the amount."""
     expense = records["expenses"].create({
         "vehicle_id": vehicle["id"], "on": date.today().isoformat(), "category": "Other",
-        "amount": 0, "notes": "", "status": "processing",
+        "amount": 0, "notes": "", "status": "draft",
     })
     try:
         key = files.save_upload(file, f"receipts/{vehicle['id']}/{expense['id']}")
     except HTTPException:
         records["expenses"].delete(expense["id"])
         raise
-    expense = records["expenses"].update(expense["id"], {"file_key": key})
-    jobs.queue_receipt(expense["id"], key)
-    if config.MOCK:
-        background.add_task(jobs.drain_queue)
-    return expense
+    return records["expenses"].update(expense["id"], {"file_key": key})
 
 
 def _record(kind: str, record_id: str, vehicle: dict) -> dict:
@@ -163,7 +157,7 @@ def _add_crud(kind: str, model: type[schemas.Body]) -> None:
         item = body.item()
         check(vehicle, item, record_id)
         if kind == "expenses":
-            item["status"] = "done"  # the owner has checked any scanned values
+            item["status"] = "done"  # the owner has filled in any draft
         return repo.update(record_id, item)
 
     @router.delete(path + "/{record_id}", status_code=204, name=f"delete_{kind}")

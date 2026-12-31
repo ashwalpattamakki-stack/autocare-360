@@ -1,92 +1,12 @@
-"""Background work. In AWS both handlers run as Lambda functions.
+"""Daily reminders. In AWS, EventBridge runs reminders_handler as a Lambda function."""
 
-receipts_handler   triggered by SQS, reads a receipt with Textract
-reminders_handler  triggered daily by EventBridge
-"""
-
-import json
-import logging
-import re
 import uuid
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date
 
-from botocore.exceptions import ClientError
-
-from . import aws, config, insights
+from . import insights
 from .notify import notify
-from .repository import recalls, records, vehicles
+from .repository import recalls, vehicles
 
-log = logging.getLogger(__name__)
-
-
-# --- Receipts -------------------------------------------------------------
-
-def queue_receipt(expense_id: str, key: str) -> None:
-    aws.sqs.send_message(
-        QueueUrl=aws.queue_url(), MessageBody=json.dumps({"expense_id": expense_id, "key": key})
-    )
-
-
-def drain_queue() -> None:
-    """Mock mode only: do what the SQS trigger does in AWS."""
-    url = aws.queue_url()
-    while messages := aws.sqs.receive_message(QueueUrl=url).get("Messages"):
-        receipts_handler({"Records": [{"body": m["Body"]} for m in messages]})
-        for message in messages:
-            aws.sqs.delete_message(QueueUrl=url, ReceiptHandle=message["ReceiptHandle"])
-
-
-def receipts_handler(event: dict, context=None) -> None:
-    for record in event["Records"]:
-        message = json.loads(record["body"])
-        try:
-            found = _read_receipt(message["key"])
-        except ClientError:
-            log.exception("Textract could not read a receipt")
-            found = {}
-        # "check" asks the owner to confirm, since OCR can be wrong.
-        status = "check" if "amount" in found else "failed"
-        records["expenses"].update(
-            message["expense_id"], {**found, "status": status}, expect={"status": "processing"}
-        )
-
-
-def _read_receipt(key: str) -> dict:
-    if config.MOCK:
-        return {"amount": Decimal("89.50"), "notes": "Sample result (mock mode)"}
-    response = aws.textract.analyze_expense(
-        Document={"S3Object": {"Bucket": config.S3_BUCKET, "Name": key}}
-    )
-    return parse_receipt(response)
-
-
-def parse_receipt(response: dict) -> dict:
-    fields = {}
-    for document in response["ExpenseDocuments"]:
-        for field in document["SummaryFields"]:
-            fields.setdefault(field["Type"]["Text"], field.get("ValueDetection", {}).get("Text", ""))
-    found = {}
-    if match := re.search(r"\d+[.,]\d{2}(?!\d)", re.sub(r"[,.\s](?=\d{3})", "", fields.get("TOTAL", ""))):
-        try:
-            found["amount"] = Decimal(match[0].replace(",", "."))
-        except InvalidOperation:
-            pass
-    # Day comes first, as on Irish and UK receipts.
-    for pattern in ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y-%m-%d", "%d %b %Y"):
-        try:
-            found["on"] = datetime.strptime(
-                fields.get("INVOICE_RECEIPT_DATE", ""), pattern
-            ).date().isoformat()
-            break
-        except ValueError:
-            continue
-    if vendor := fields.get("VENDOR_NAME"):
-        found["notes"] = " ".join(vendor.split())[:100]
-    return found
-
-
-# --- Daily reminders --------------------------------------------------------
 
 def reminders_handler(event=None, context=None) -> int:
     """Send any reminders that are due. Returns how many were sent."""

@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: AutoCare 360. API Gateway and Lambda, with DynamoDB, S3, SQS, SES, Textract and EventBridge.
+Description: AutoCare 360. API Gateway and Lambda, with DynamoDB, S3, SQS, SES, SNS and EventBridge.
 
 Parameters:
   CodeBucket: {Type: String}
@@ -187,13 +187,13 @@ Resources:
           KeySchema: [{AttributeName: user_id, KeyType: HASH}]
           Projection: {ProjectionType: ALL}
 
-  # --- Queue for scanned receipts ----------------------------------------------
-  ReceiptQueue:
+  # --- Queue for outgoing emails ----------------------------------------------
+  EmailQueue:
     Type: AWS::SQS::Queue
     Properties:
       VisibilityTimeout: 180   # six times the worker's timeout, as AWS recommends
-      RedrivePolicy: {deadLetterTargetArn: !GetAtt FailedReceipts.Arn, maxReceiveCount: 3}
-  FailedReceipts:
+      RedrivePolicy: {deadLetterTargetArn: !GetAtt FailedEmails.Arn, maxReceiveCount: 3}
+  FailedEmails:
     Type: AWS::SQS::Queue
     Properties: {MessageRetentionPeriod: 1209600}
 
@@ -201,6 +201,14 @@ Resources:
   Sender:
     Type: AWS::SES::EmailIdentity
     Properties: {EmailIdentity: !Ref SenderEmail}
+
+  # --- Alerts for admins. AWS emails a link to confirm the subscription. ----------
+  AdminAlerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: autocare-alerts
+      DisplayName: AutoCare 360
+      Subscription: [{Protocol: email, Endpoint: !Ref SenderEmail}]
 
   # --- Permissions: only what the code uses ----------------------------------------
   Role:
@@ -225,13 +233,13 @@ Resources:
                 Resource: !Sub ${Files.Arn}/*
               - Effect: Allow
                 Action: [sqs:GetQueueUrl, sqs:SendMessage, sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
-                Resource: !GetAtt ReceiptQueue.Arn
+                Resource: !GetAtt EmailQueue.Arn
               - Effect: Allow
                 Action: ses:SendEmail
                 Resource: !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*
               - Effect: Allow
-                Action: textract:AnalyzeExpense
-                Resource: "*"   # Textract has no resource-level permissions here
+                Action: sns:Publish
+                Resource: !Ref AdminAlerts
 
   # --- Functions ---------------------------------------------------------------------
   Web:
@@ -250,19 +258,20 @@ Resources:
           SITE_DIR: /var/task/site
           TABLE_PREFIX: autocare-
           S3_BUCKET: !Ref Files
-          SQS_QUEUE: !GetAtt ReceiptQueue.QueueName
+          SQS_QUEUE: !GetAtt EmailQueue.QueueName
           SES_SENDER: !Ref SenderEmail
+          SNS_TOPIC: !Ref AdminAlerts
           JWT_SECRET: !Ref JwtSecret
   WebLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${Web}", RetentionInDays: 14}
 
-  Receipts:
+  Emails:
     Type: AWS::Lambda::Function
     Properties:
-      Description: Reads receipts with Textract
+      Description: Sends queued emails with SES
       Runtime: python3.13
-      Handler: app.jobs.receipts_handler
+      Handler: app.mail.emails_handler
       Code: {S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey}
       Role: !GetAtt Role.Arn
       MemorySize: 1024
@@ -273,12 +282,13 @@ Resources:
           SITE_DIR: /var/task/site
           TABLE_PREFIX: autocare-
           S3_BUCKET: !Ref Files
-          SQS_QUEUE: !GetAtt ReceiptQueue.QueueName
+          SQS_QUEUE: !GetAtt EmailQueue.QueueName
           SES_SENDER: !Ref SenderEmail
+          SNS_TOPIC: !Ref AdminAlerts
           JWT_SECRET: !Ref JwtSecret
-  ReceiptsLogs:
+  EmailsLogs:
     Type: AWS::Logs::LogGroup
-    Properties: {LogGroupName: !Sub "/aws/lambda/${Receipts}", RetentionInDays: 14}
+    Properties: {LogGroupName: !Sub "/aws/lambda/${Emails}", RetentionInDays: 14}
 
   Reminders:
     Type: AWS::Lambda::Function
@@ -296,16 +306,17 @@ Resources:
           SITE_DIR: /var/task/site
           TABLE_PREFIX: autocare-
           S3_BUCKET: !Ref Files
-          SQS_QUEUE: !GetAtt ReceiptQueue.QueueName
+          SQS_QUEUE: !GetAtt EmailQueue.QueueName
           SES_SENDER: !Ref SenderEmail
+          SNS_TOPIC: !Ref AdminAlerts
           JWT_SECRET: !Ref JwtSecret
   RemindersLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${Reminders}", RetentionInDays: 14}
 
-  ReceiptsTrigger:
+  EmailsTrigger:
     Type: AWS::Lambda::EventSourceMapping
-    Properties: {EventSourceArn: !GetAtt ReceiptQueue.Arn, FunctionName: !Ref Receipts, BatchSize: 1}
+    Properties: {EventSourceArn: !GetAtt EmailQueue.Arn, FunctionName: !Ref Emails, BatchSize: 1}
 
   DailyRule:
     Type: AWS::Events::Rule

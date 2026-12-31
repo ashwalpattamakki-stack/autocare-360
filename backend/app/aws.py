@@ -18,7 +18,7 @@ dynamodb = boto3.resource("dynamodb", region_name=config.REGION)
 s3 = boto3.client("s3", region_name=config.REGION)
 sqs = boto3.client("sqs", region_name=config.REGION)
 ses = boto3.client("ses", region_name=config.REGION)
-textract = boto3.client("textract", region_name=config.REGION)
+sns = boto3.client("sns", region_name=config.REGION)
 
 # Table name -> attributes that need a Global Secondary Index.
 TABLES = {
@@ -39,7 +39,7 @@ TABLES = {
 
 
 def create_resources() -> None:
-    """Create tables, bucket and queue. Safe to run more than once."""
+    """Create tables, bucket, queue and topic. Safe to run more than once."""
     existing = {t.name for t in dynamodb.tables.all()}
     for name, indexes in TABLES.items():
         if config.TABLE_PREFIX + name in existing:
@@ -79,6 +79,7 @@ def create_resources() -> None:
         },
     )
     sqs.create_queue(QueueName=config.SQS_QUEUE, Attributes={"VisibilityTimeout": "120"})
+    sns.create_topic(Name=config.SNS_TOPIC.rsplit(":", 1)[-1])
     if config.MOCK:
         ses.verify_email_identity(EmailAddress=config.SES_SENDER)
 

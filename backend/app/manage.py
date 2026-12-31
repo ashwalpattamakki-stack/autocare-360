@@ -1,6 +1,6 @@
 """One-off commands for real AWS.
 
-python -m app.manage setup    create the tables, bucket and queue
+python -m app.manage setup    create the tables, bucket, queue and topic
 python -m app.manage admin    create an admin account
 """
 

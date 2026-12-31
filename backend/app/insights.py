@@ -67,7 +67,7 @@ def expenses(data: dict) -> list[Expense]:
     rows += [(r["on"], "Services", r["cost"]) for r in data["services"]]
     rows += [
         (r["on"], r["category"], r["amount"])
-        for r in data["expenses"] if r.get("status") != "processing"
+        for r in data["expenses"] if r.get("status") != "draft"
     ]
     return [Expense(date.fromisoformat(on), cat, Decimal(cost)) for on, cat, cost in rows]
 

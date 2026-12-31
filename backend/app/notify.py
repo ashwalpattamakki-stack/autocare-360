@@ -1,13 +1,7 @@
-"""In-app notifications, each also sent by email through SES."""
+"""In-app notifications, each also queued as an email."""
 
-import logging
-
-from botocore.exceptions import ClientError
-
-from . import aws, config
+from .mail import queue_email
 from .repository import notifications, users
-
-log = logging.getLogger(__name__)
 
 
 def notify(user_id: str, title: str, body: str, key: str | None = None) -> bool:
@@ -18,18 +12,5 @@ def notify(user_id: str, title: str, body: str, key: str | None = None) -> bool:
         return False
     user = users.get(user_id)
     if user:
-        _email(user["email"], title, body)
+        queue_email(user["email"], title, body)
     return True
-
-
-def _email(to: str, subject: str, body: str) -> None:
-    try:
-        aws.ses.send_email(
-            Source=config.SES_SENDER,
-            Destination={"ToAddresses": [to]},
-            Message={"Subject": {"Data": subject}, "Body": {"Text": {"Data": body}}},
-        )
-    except ClientError:
-        # SES sandbox accounts reject unverified addresses. The in-app
-        # notification is already saved, so the user's action still succeeds.
-        log.exception("Email could not be sent")
